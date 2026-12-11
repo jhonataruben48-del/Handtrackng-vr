@@ -1,0 +1,239 @@
+
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hand Tracking VR</title>
+
+<style>
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: #080d18;
+  color: white;
+  font-family: Arial, sans-serif;
+  text-align: center;
+}
+
+header {
+  padding: 20px;
+  background: #111c30;
+}
+
+h1 {
+  color: #39aaff;
+  margin: 0;
+}
+
+#status {
+  margin: 15px;
+  color: #ffcc55;
+}
+
+.viewer {
+  position: relative;
+  width: 95%;
+  max-width: 600px;
+  margin: auto;
+  overflow: hidden;
+  border: 2px solid #258fff;
+  border-radius: 15px;
+}
+
+video, canvas {
+  width: 100%;
+  display: block;
+  transform: scaleX(-1);
+}
+
+canvas {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+}
+
+button {
+  background: #168cff;
+  color: white;
+  border: 0;
+  padding: 15px 30px;
+  margin: 15px;
+  border-radius: 10px;
+  font-size: 16px;
+}
+
+.info {
+  padding: 15px;
+  color: #b8c9df;
+}
+</style>
+</head>
+
+<body>
+
+<header>
+  <h1>HAND TRACKING VR</h1>
+  <p>Rastreamento de mãos em tempo real</p>
+</header>
+
+<div id="status">Sistema desligado</div>
+
+<button id="start">INICIAR HAND TRACKING</button>
+<button id="stop">PARAR</button>
+
+<div class="viewer">
+  <video id="video" autoplay playsinline muted></video>
+  <canvas id="canvas"></canvas>
+</div>
+
+<div class="info">
+  <h3 id="hands">Mãos detectadas: 0</h3>
+  <p id="points">Pontos encontrados: 0</p>
+  <p>Coloque sua mão na frente da câmera.</p>
+</div>
+
+<script type="module">
+import {
+  FilesetResolver,
+  HandLandmarker
+} from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision/vision_bundle.mjs";
+
+const video = document.getElementById("video");
+const canvas = document.getElementById("canvas");
+const ctx = canvas.getContext("2d");
+const status = document.getElementById("status");
+
+let detector;
+let stream;
+let running = false;
+let lastTime = -1;
+
+const connections = [
+ [0,1],[1,2],[2,3],[3,4],
+ [0,5],[5,6],[6,7],[7,8],
+ [5,9],[9,10],[10,11],[11,12],
+ [9,13],[13,14],[14,15],[15,16],
+ [13,17],[17,18],[18,19],[19,20],
+ [0,17]
+];
+
+async function start() {
+ try {
+   status.textContent = "Carregando detector...";
+
+   const vision = await FilesetResolver.forVisionTasks(
+     "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision/wasm"
+   );
+
+   detector = await HandLandmarker.createFromOptions(vision, {
+     baseOptions: {
+       modelAssetPath:
+       "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+       delegate: "GPU"
+     },
+     runningMode: "VIDEO",
+     numHands: 2
+   });
+
+   status.textContent = "Solicitando câmera...";
+
+   stream = await navigator.mediaDevices.getUserMedia({
+     audio: false,
+     video: {
+       facingMode: "user",
+       width: { ideal: 640 },
+       height: { ideal: 480 }
+     }
+   });
+
+   video.srcObject = stream;
+   await video.play();
+
+   canvas.width = video.videoWidth;
+   canvas.height = video.videoHeight;
+
+   running = true;
+   status.textContent = "Hand Tracking ativo!";
+   requestAnimationFrame(loop);
+
+ } catch (error) {
+   status.textContent = "Erro: " + error.message;
+ }
+}
+
+function loop() {
+ if (!running) return;
+
+ if (video.readyState >= 2 && video.currentTime !== lastTime) {
+   lastTime = video.currentTime;
+
+   const result = detector.detectForVideo(
+     video,
+     performance.now()
+   );
+
+   ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+   const hands = result.landmarks || [];
+   let total = 0;
+
+   for (const hand of hands) {
+     total += hand.length;
+
+     ctx.lineWidth = 4;
+     ctx.strokeStyle = "#20dfff";
+
+     for (const [a,b] of connections) {
+       const p1 = hand[a];
+       const p2 = hand[b];
+
+       ctx.beginPath();
+       ctx.moveTo(p1.x * canvas.width, p1.y * canvas.height);
+       ctx.lineTo(p2.x * canvas.width, p2.y * canvas.height);
+       ctx.stroke();
+     }
+
+     for (const point of hand) {
+       ctx.beginPath();
+       ctx.arc(
+         point.x * canvas.width,
+         point.y * canvas.height,
+         5, 0, Math.PI * 2
+       );
+       ctx.fillStyle = "#ffffff";
+       ctx.fill();
+     }
+   }
+
+   document.getElementById("hands").textContent =
+     "Mãos detectadas: " + hands.length;
+
+   document.getElementById("points").textContent =
+     "Pontos encontrados: " + total;
+ }
+
+ requestAnimationFrame(loop);
+}
+
+function stop() {
+ running = false;
+
+ if (stream) {
+   stream.getTracks().forEach(track => track.stop());
+ }
+
+ ctx.clearRect(0, 0, canvas.width, canvas.height);
+ video.srcObject = null;
+ status.textContent = "Sistema desligado";
+ document.getElementById("hands").textContent = "Mãos detectadas: 0";
+ document.getElementById("points").textContent = "Pontos encontrados: 0";
+}
+
+document.getElementById("start").onclick = start;
+document.getElementById("stop").onclick = stop;
+</script>
+
+</body>
+</html>
